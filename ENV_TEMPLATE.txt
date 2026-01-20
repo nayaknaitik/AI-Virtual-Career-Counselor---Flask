@@ -1,0 +1,23 @@
+# Virtual Career Counselor - Environment Variables Template
+# Copy this file to .env and fill in your actual values
+
+# Flask Configuration
+FLASK_SECRET_KEY=your-secret-key-change-in-production
+FLASK_DEBUG=True
+
+# AWS Configuration
+AWS_REGION=ap-south-1
+
+# Groq API Configuration
+GROQ_API_KEY=your-groq-api-key-here
+
+# DynamoDB Tables
+DYNAMODB_USER_TABLE=usertable
+DYNAMODB_RECOMMENDATIONS_TABLE=recommendations
+
+# Instructions:
+# 1. Generate a secure secret key: python generate_secret_key.py
+# 2. Get Groq API key from: https://console.groq.com
+# 3. Configure AWS credentials: aws configure
+# 4. Create DynamoDB tables (see README.md)
+
