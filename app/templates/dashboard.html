@@ -156,6 +156,90 @@ function closeMarketModal() {
     document.getElementById('market-modal').style.display = 'none';
 }
 
+function extractCourseRecommendations(result) {
+    if (!result || typeof result !== 'object') {
+        return [];
+    }
+
+    if (Array.isArray(result.recommendations)) {
+        return result.recommendations;
+    }
+
+    if (Array.isArray(result.courses)) {
+        return result.courses;
+    }
+
+    // Fallback: first array of objects on the response
+    const arrayField = Object.values(result).find(
+        (value) => Array.isArray(value) && value.length && typeof value[0] === 'object'
+    );
+
+    return Array.isArray(arrayField) ? arrayField : [];
+}
+
+function renderCourseRecommendations(result) {
+    const container = document.getElementById('course-results-content');
+    const wrapper = document.getElementById('course-results');
+
+    if (!container || !wrapper) {
+        console.error('Course results container not found in DOM');
+        return;
+    }
+
+    // Clear previous results
+    container.innerHTML = '';
+
+    const recommendations = extractCourseRecommendations(result);
+
+    if (!recommendations.length) {
+        container.innerHTML = '<p>No course recommendations were returned. Please try adjusting your inputs.</p>';
+        wrapper.style.display = 'block';
+        return;
+    }
+
+    const cardsHtml = recommendations.map((rec, index) => {
+        const title = rec.title || rec.course_title || rec.name || `Course ${index + 1}`;
+        const platform = rec.platform || rec.provider || rec.source || 'Unknown platform';
+        const difficulty = rec.difficulty || rec.level || 'Not specified';
+        const duration = rec.duration_hours || rec.duration || rec.estimated_hours;
+        const durationText = duration ? `${duration} hours` : 'N/A';
+
+        const skillsArray =
+            Array.isArray(rec.skills_gained) ? rec.skills_gained :
+            Array.isArray(rec.skills) ? rec.skills :
+            (typeof rec.skills_gained === 'string' ? rec.skills_gained.split(',') :
+             typeof rec.skills === 'string' ? rec.skills.split(',') : []);
+
+        const cleanedSkills = skillsArray
+            .map((skill) => (typeof skill === 'string' ? skill.trim() : ''))
+            .filter(Boolean);
+
+        const skillsText = cleanedSkills.length ? cleanedSkills.join(', ') : 'Not specified';
+        const description = rec.description || rec.summary || rec.reason || rec.why_recommended || '';
+
+        return `
+            <article class="course-card">
+                <header class="course-card-header">
+                    <h4 class="course-title">${title}</h4>
+                    <span class="course-platform">${platform}</span>
+                </header>
+                <div class="course-meta">
+                    <span class="course-badge">Difficulty: ${difficulty}</span>
+                    <span class="course-badge">Duration: ${durationText}</span>
+                </div>
+                <div class="course-skills">
+                    <strong>Skills gained:</strong>
+                    <span>${skillsText}</span>
+                </div>
+                ${description ? `<p class="course-description">${description}</p>` : ''}
+            </article>
+        `;
+    }).join('');
+
+    container.innerHTML = cardsHtml;
+    wrapper.style.display = 'block';
+}
+
 document.getElementById('course-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     
@@ -180,9 +264,7 @@ document.getElementById('course-form').addEventListener('submit', async (e) => {
         const result = await response.json();
         
         if (result.success) {
-            const resultsDiv = document.getElementById('course-results-content');
-            resultsDiv.innerHTML = `<pre>${JSON.stringify(result.recommendations || result, null, 2)}</pre>`;
-            document.getElementById('course-results').style.display = 'block';
+            renderCourseRecommendations(result);
             showAlert('Recommendations generated!', 'success');
         } else {
             showAlert(result.error || 'Failed to generate recommendations', 'error');

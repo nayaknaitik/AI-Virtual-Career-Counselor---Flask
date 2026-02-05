@@ -1,149 +1,240 @@
 import requests
 import json
 import logging
+import re
 from flask import current_app
 
 logger = logging.getLogger(__name__)
 
+
+def extract_json(text: str):
+    """
+    Extract a valid JSON object from LLM output.
+    """
+    text = text.strip()
+
+    # Try full parse first
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # Extract JSON object
+    match = re.search(r"\{[\s\S]*\}", text)
+    if match:
+        return json.loads(match.group())
+
+    raise json.JSONDecodeError("No valid JSON found", text, 0)
+
+
 class GroqService:
     def __init__(self):
-        self.api_key = current_app.config['GROQ_API_KEY']
-        self.endpoint = current_app.config['GROQ_API_ENDPOINT']
-        self.model = current_app.config['GROQ_MODEL']
-        self.timeout = current_app.config['GROQ_TIMEOUT']
-        logger.error(f"GROQ_API_KEY value seen by Flask: {self.api_key}")
+        self.api_key = current_app.config["GROQ_API_KEY"]
+        self.endpoint = current_app.config["GROQ_API_ENDPOINT"]
+        self.model = current_app.config["GROQ_MODEL"]
+        self.timeout = current_app.config["GROQ_TIMEOUT"]
+        self.max_retries = 3
 
-    
+        logger.info("GroqService initialized successfully")
+
     def generate_career_path(self, career_name, experience_level, time_horizon):
-        """Generate career path using Groq API"""
         prompt = f"""
-        Generate a detailed career roadmap for becoming a {career_name} 
-        with {experience_level} experience in {time_horizon}.
-        
-        Include in JSON format:
-        1. required_skills: List of 5-8 key skills
-        2. learning_timeline: Object with months_0_3, months_3_6, months_6_12 (arrays of skills/topics)
-        3. recommended_courses: List of 5 courses with title, platform, duration_weeks, level, skills_covered
-        4. potential_roles: List of related job roles
-        5. career_progression: Array showing career progression path
-        
-        Return ONLY valid JSON, no markdown or explanations.
-        """
-        
+You MUST return a JSON OBJECT that EXACTLY matches the schema below.
+
+Rules:
+- ALL keys MUST exist
+- If data is unknown, return empty array []
+- Do NOT omit keys
+- Do NOT add extra keys
+- Do NOT add explanations
+- Do NOT use markdown
+
+JSON SCHEMA (STRICT):
+
+{{
+  "career_name": "{career_name}",
+  "required_skills": [string],
+  "learning_timeline": {{
+    "months_0_3": [string],
+    "months_3_6": [string],
+    "months_6_12": [string]
+  }},
+  "recommended_courses": [
+    {{
+      "title": string,
+      "platform": string,
+      "duration_weeks": number,
+      "level": string
+    }}
+  ],
+  "potential_roles": [string],
+  "career_progression": [string]
+}}
+
+Context:
+Career: {career_name}
+Experience level: {experience_level}
+Time horizon: {time_horizon}
+
+Return ONLY the JSON object.
+"""
         return self._call_groq_api(prompt)
-    
-    def generate_course_recommendations(self, current_skills, target_role, learning_style, time_availability, budget_preference):
-        """Generate course recommendations"""
-        skills_str = ', '.join(current_skills) if isinstance(current_skills, list) else current_skills
-        
+
+    def generate_course_recommendations(
+        self,
+        current_skills,
+        target_role,
+        learning_style,
+        time_availability,
+        budget_preference
+    ):
+        """
+        Generate structured course recommendations for a user.
+
+        The model MUST return a JSON object with a "recommendations" array.
+        Each element should be a course object with the following shape:
+
+        {
+          "title": string,
+          "platform": string,
+          "difficulty": string,
+          "duration_hours": number,
+          "skills_gained": [string],
+          "description": string
+        }
+        """
+        skills_str = ", ".join(current_skills) if isinstance(current_skills, list) else str(current_skills or "")
+
         prompt = f"""
-        Recommend 5-7 courses for someone with skills: {skills_str}
-        aiming to become a {target_role}.
-        Learning style: {learning_style}
-        Time available: {time_availability} hours/week
-        Budget: {budget_preference}
-        
-        Return JSON array 'recommendations' with each course having:
-        - rank: number (1-7)
-        - title: course name
-        - platform: platform name (Coursera, Udemy, edX, etc.)
-        - duration_hours: number
-        - difficulty: Beginner/Intermediate/Advanced
-        - cost: price estimate
-        - estimated_rating: number (1-5)
-        - url: example URL
-        - why_recommended: brief explanation
-        - skills_gained: array of skills
-        - time_to_complete_weeks: number
-        - matches_learning_style: boolean
-        
-        Also include:
-        - learning_path_summary: object with phase_1, phase_2, phase_3, capstone
-        - total_estimated_hours: number
-        - weeks_to_complete: number
-        - estimated_total_cost: string
-        
-        Return ONLY valid JSON, no markdown.
-        """
-        
+You MUST return a JSON OBJECT that contains a top-level "recommendations" array.
+
+JSON SCHEMA (STRICT):
+{{
+  "recommendations": [
+    {{
+      "title": string,
+      "platform": string,
+      "difficulty": string,
+      "duration_hours": number,
+      "skills_gained": [string],
+      "description": string
+    }}
+  ]
+}}
+
+Context:
+- Current skills: {skills_str}
+- Target role: {target_role}
+- Learning style: {learning_style}
+- Time available (hours/week): {time_availability}
+- Budget preference: {budget_preference}
+
+Rules:
+- Return ONLY the JSON object.
+- All keys above must exist for every course object.
+- If a value is unknown, use an empty string, 0, or [] as appropriate.
+"""
         return self._call_groq_api(prompt)
-    
+
     def generate_job_market_insights(self, role, region, experience_level):
-        """Generate job market analysis"""
-        prompt = f"""
-        Analyze the job market for {role} in {region} at {experience_level} level.
-        
-        Provide JSON with:
-        1. demand_analysis: object with current_level, year_over_year_growth, trend, market_insight
-        2. in_demand_skills: List of 5 objects with skill, demand_rank, salary_impact_percent, prevalence
-        3. salary_ranges: object with currency, entry_level_min/avg/max, mid_level_min/avg/max, senior_level_min/avg/max
-        4. job_availability: object with active_listings, source, roles_available (array)
-        5. growth_trajectory: object with year_1, year_2, year_3
-        6. top_hiring_companies: array of 10 company names
-        7. regional_opportunities: object with key regions and descriptions
-        8. recommendations_for_success: array of 5 recommendations
-        
-        Return ONLY valid JSON, no markdown.
         """
-        
+        Generate structured job market insights for a given role/region/experience level.
+
+        The model MUST return a JSON object with the following shape:
+
+        {
+          "summary": string,
+          "top_skills": [string],
+          "top_locations": [string],
+          "salary_ranges": [string],
+          "common_job_titles": [string],
+          "market_outlook": string
+        }
+        """
+        prompt = f"""
+You MUST return a JSON OBJECT that EXACTLY matches the schema below.
+
+JSON SCHEMA (STRICT):
+{{
+  "summary": string,
+  "top_skills": [string],
+  "top_locations": [string],
+  "salary_ranges": [string],
+  "common_job_titles": [string],
+  "market_outlook": string
+}}
+
+Context:
+- Role: {role}
+- Region: {region}
+- Experience level: {experience_level}
+
+Rules:
+- Return ONLY the JSON object.
+- All keys above must exist.
+- If a value is unknown, use an empty string "" or [] as appropriate.
+"""
         return self._call_groq_api(prompt)
-    
+
     def _call_groq_api(self, prompt):
-        """Call Groq API with error handling"""
-        try:
-            headers = {
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json"
-            }
-            
-            payload = {
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": "You are a career counselor and job market analyst. Respond with valid JSON only. Do not include markdown code blocks or any text outside the JSON."},
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.7,
-                "max_tokens": 1024
-            }
-            
-            response = requests.post(
-                self.endpoint,
-                headers=headers,
-                json=payload,
-                timeout=self.timeout
-            )
-            
-            response.raise_for_status()
-            
-            result = response.json()
-            content = result['choices'][0]['message']['content']
-            
-            # Clean up markdown if present
-            content = content.strip()
-            if content.startswith('```json'):
-                content = content.replace('```json', '', 1)
-            if content.startswith('```'):
-                content = content.replace('```', '', 1)
-            if content.endswith('```'):
-                content = content.rsplit('```', 1)[0]
-            content = content.strip()
-            
-            # Parse JSON from response
-            json_data = json.loads(content)
-            
-            return {"success": True, "data": json_data}
-            
-        except requests.exceptions.Timeout:
-            logger.error("Groq API timeout")
-            return {"success": False, "error": "API response timeout"}
-        except requests.exceptions.RequestException as e:
-            logger.error(f"Groq API error: {str(e)}")
-            return {"success": False, "error": "Groq API unavailable"}
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json"
+        }
 
-        except json.JSONDecodeError as e:
-            logger.error(f"Invalid JSON from Groq API: {e}")
-            return {"success": False, "error": "Invalid API response"}
-        except Exception as e:
-            logger.error(f"Unexpected error: {str(e)}")
-            return {"success": False, "error": "Unexpected error occurred"}
+        messages = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a STRICT JSON generator. "
+                    "You must follow the schema exactly. "
+                    "Missing keys are NOT allowed."
+                )
+            },
+            {
+                "role": "user",
+                "content": prompt
+            }
+        ]
 
+        last_error = None
+
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                payload = {
+                    "model": self.model,
+                    "messages": messages,
+                    "temperature": 0.3,
+                    "max_tokens": 1200
+                }
+
+                response = requests.post(
+                    self.endpoint,
+                    headers=headers,
+                    json=payload,
+                    timeout=self.timeout
+                )
+
+                response.raise_for_status()
+
+                content = response.json()["choices"][0]["message"]["content"]
+                json_data = extract_json(content)
+
+                return {
+                    "success": True,
+                    "data": json_data
+                }
+
+            except json.JSONDecodeError as e:
+                last_error = e
+                logger.warning(
+                    f"Invalid JSON from Groq (attempt {attempt}/{self.max_retries}): {e}"
+                )
+                continue
+
+            except requests.exceptions.RequestException as e:
+                logger.error(f"Groq API error: {e}")
+                return {"success": False, "error": "Groq API unavailable"}
+
+        logger.error(f"Groq failed after retries: {last_error}")
+        return {"success": False, "error": "Invalid AI response format"}

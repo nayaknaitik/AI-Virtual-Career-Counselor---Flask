@@ -3,7 +3,6 @@ from flask import current_app
 import logging
 from datetime import datetime
 from app.utils.dynamodb_utils import convert_floats_to_decimal
-
 from botocore.exceptions import ClientError
 
 logger = logging.getLogger(__name__)
